@@ -1,0 +1,75 @@
+name: p23
+
+x-backend: &backend
+  build:
+    context: ./backend
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-p23}:${POSTGRES_PASSWORD:-p23}@db:5432/${POSTGRES_DB:-p23}
+    REDIS_URL: redis://redis:6379/0
+    STORAGE_DIR: /data/files
+    WATCH_DIR: /watch
+    HF_HOME: /models
+  volumes:
+    - files:/data/files
+    - models:/models
+    - ./watch:/watch:ro
+  restart: unless-stopped
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-p23}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-p23}
+      POSTGRES_DB: ${POSTGRES_DB:-p23}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-p23} -d ${POSTGRES_DB:-p23}"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    ports:
+      - "8000:8000"
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8000/health"]
+      interval: 10s
+      retries: 30
+      start_period: 300s   # premier démarrage : téléchargement du modèle d'embeddings
+
+  worker:
+    <<: *backend
+    command: celery -A app.worker.celery_app worker -B -Q indexation --concurrency 2 --loglevel INFO
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        API_INTERNAL_URL: http://api:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  files:
+  models:

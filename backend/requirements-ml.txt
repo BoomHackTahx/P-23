@@ -1,0 +1,2 @@
+# Modèles d'embeddings / reranking (installés dans l'image Docker, torch CPU)
+sentence-transformers==3.3.1
